@@ -10,3 +10,5 @@ sources:
         description: "Historical NBA games with sequential pre-game Elo ratings and predicted spreads."
       - name: nba_current_elo
         description: "Latest post-game Elo ratings and last played date for every NBA team."
+      - name: nba_injuries
+        description: "Live NBA player injury reports pulled from ESPN."

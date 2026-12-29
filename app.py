@@ -20,12 +20,18 @@ def load_data():
 
 results_df, live_edges_df, backtest_df, ratings_df = load_data()
 
-tab1, tab2, tab3 = st.tabs(["🎯 Live NBA Elo Edges", "📈 Multi-Sport Line Board", "🧪 Elo Backtest Lab (2,951 Games)"])
+tab1, tab2, tab3 = st.tabs(["🎯 Live NBA Elo Edges & Injuries", "📈 Multi-Sport Line Board", "🧪 Elo Backtest Lab (2,951 Games)"])
 
 with tab1:
-    st.subheader("Tonight's NBA Rest-Adjusted Elo vs. Vegas Spreads")
+    st.subheader("Tonight's NBA Rest-Adjusted Elo vs. Vegas Spreads + Injury Context")
     st.dataframe(
-        live_edges_df[["matchup", "game_status", "home_elo", "away_elo", "home_days_rest", "away_days_rest", "model_home_margin", "vegas_spread_text", "home_edge_pts", "model_signal"]],
+        live_edges_df[[
+            "matchup", "game_status", "model_signal", "home_edge_pts",
+            "model_home_margin", "vegas_spread_text",
+            "home_days_rest", "away_days_rest",
+            "home_out_count", "away_out_count",
+            "home_injuries", "away_injuries"
+        ]],
         use_container_width=True,
         hide_index=True
     )
