@@ -1,0 +1,19 @@
+version: 2
+
+models:
+  - name: stg_sports_games
+    description: "Deduplicated multi-sport games with parsed point spreads and totals."
+    columns:
+      - name: game_id
+        data_tests:
+          - unique
+          - not_null
+      - name: league
+        data_tests:
+          - not_null
+      - name: home_abbr
+        data_tests:
+          - not_null
+      - name: away_abbr
+        data_tests:
+          - not_null

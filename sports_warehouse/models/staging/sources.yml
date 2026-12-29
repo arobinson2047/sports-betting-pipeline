@@ -1,0 +1,8 @@
+version: 2
+
+sources:
+  - name: raw_sports
+    schema: raw
+    tables:
+      - name: sports_scoreboard
+        description: "Multi-sport scoreboard and betting odds snapshots pulled from ESPN."

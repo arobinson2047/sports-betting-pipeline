@@ -1,0 +1,17 @@
+# Python virtual environment & cache
+venv/
+__pycache__/
+*.py[cod]
+
+# Local DuckDB database & WAL files
+*.duckdb
+*.duckdb.wal
+
+# Logs & OS files
+*.log
+.DS_Store
+
+# dbt build artifacts & logs
+sports_warehouse/target/
+sports_warehouse/dbt_packages/
+sports_warehouse/logs/

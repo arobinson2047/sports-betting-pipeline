@@ -1,0 +1,16 @@
+version: 2
+
+models:
+  - name: stg_nba_games
+    description: "Deduplicated NBA games with parsed point spreads and totals."
+    columns:
+      - name: game_id
+        tests:
+          - unique
+          - not_null
+      - name: home_abbr
+        tests:
+          - not_null
+      - name: away_abbr
+        tests:
+          - not_null
