@@ -6,3 +6,7 @@ sources:
     tables:
       - name: sports_scoreboard
         description: "Multi-sport scoreboard and betting odds snapshots pulled from ESPN."
+      - name: nba_elo_predictions
+        description: "Historical NBA games with sequential pre-game Elo ratings and predicted spreads."
+      - name: nba_current_elo
+        description: "Latest post-game Elo ratings and last played date for every NBA team."

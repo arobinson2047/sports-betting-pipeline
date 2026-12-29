@@ -7,6 +7,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 VENV_PYTHON = ROOT_DIR / "venv" / "Scripts" / "python.exe"
 VENV_DBT = ROOT_DIR / "venv" / "Scripts" / "dbt.exe"
 EXTRACT_SCRIPT = ROOT_DIR / "scripts" / "extract_odds.py"
+BACKFILL_SCRIPT = ROOT_DIR / "scripts" / "backfill_nba.py"
+ELO_SCRIPT = ROOT_DIR / "scripts" / "calculate_elo.py"
 DBT_PROJECT_DIR = ROOT_DIR / "sports_warehouse"
 LOG_FILE = ROOT_DIR / "pipeline.log"
 
@@ -17,25 +19,21 @@ def log(message: str):
     with open(LOG_FILE, "a", encoding="utf-8") as f:
         f.write(line + "\n")
 
-def run_pipeline():
-    log("=== Starting Sports Betting Data Pipeline ===")
-    
-    # Step 1: Extract & Load raw odds
-    log("Step 1: Running extract_odds.py...")
-    extract_res = subprocess.run([str(VENV_PYTHON), str(EXTRACT_SCRIPT)], capture_output=True, text=True)
-    if extract_res.returncode != 0:
-        log(f"ERROR in extract_odds.py:\n{extract_res.stderr}")
+def run_step(name: str, cmd: list[str], cwd: Path | None = None):
+    log(f"Running {name}...")
+    res = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True)
+    if res.returncode != 0:
+        log(f"ERROR in {name}:\n{res.stdout}\n{res.stderr}")
         sys.exit(1)
-    log(extract_res.stdout.strip())
+    if res.stdout.strip():
+        log(res.stdout.strip())
 
-    # Step 2: Run dbt models and data quality tests
-    log("Step 2: Running dbt build...")
-    dbt_res = subprocess.run([str(VENV_DBT), "build"], cwd=str(DBT_PROJECT_DIR), capture_output=True, text=True)
-    if dbt_res.returncode != 0:
-        log(f"ERROR in dbt build:\n{dbt_res.stdout}\n{dbt_res.stderr}")
-        sys.exit(1)
-    
-    log("SUCCESS: dbt models built and all accuracy tests passed.")
+def run_pipeline():
+    log("=== Starting Full Sports Betting & Elo Pipeline ===")
+    run_step("1. Live Odds Extraction", [str(VENV_PYTHON), str(EXTRACT_SCRIPT)])
+    run_step("2. Recent NBA Results Sync", [str(VENV_PYTHON), str(BACKFILL_SCRIPT)])
+    run_step("3. Rest-Adjusted Elo Engine", [str(VENV_PYTHON), str(ELO_SCRIPT)])
+    run_step("4. dbt Build & Data Quality Tests", [str(VENV_DBT), "build"], cwd=DBT_PROJECT_DIR)
     log("=== Pipeline Run Complete ===\n")
 
 if __name__ == "__main__":

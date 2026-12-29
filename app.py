@@ -4,77 +4,50 @@ import pandas as pd
 from pathlib import Path
 
 st.set_page_config(page_title="Sports Betting Data Warehouse", layout="wide")
-st.title("📊 Multi-Sport Line Movement & Grading Dashboard")
+st.title("📊 Multi-Sport Line Movement & NBA Elo Warehouse")
 
 DB_PATH = str(Path(__file__).resolve().parent / "sports_warehouse" / "dev.duckdb")
 
 @st.cache_data(ttl=60)
 def load_data():
-    # read_only=True prevents locking conflicts with the hourly Windows scheduler
     con = duckdb.connect(DB_PATH, read_only=True)
     results_df = con.sql("SELECT * FROM main.fct_betting_results ORDER BY game_timestamp_utc").df()
-    raw_df = con.sql("""
-        SELECT 
-            league,
-            game_id,
-            away_abbr || ' @ ' || home_abbr AS matchup,
-            pulled_at_utc,
-            spread_details,
-            CASE 
-                WHEN spread_details = 'EVEN' THEN 0.0
-                WHEN spread_details IS NOT NULL THEN TRY_CAST(SPLIT_PART(spread_details, ' ', 2) AS DOUBLE)
-                ELSE NULL 
-            END AS parsed_spread,
-            CAST(over_under AS DOUBLE) AS over_under
-        FROM raw.sports_scoreboard
-        WHERE spread_details IS NOT NULL
-        ORDER BY pulled_at_utc ASC
-    """).df()
+    live_edges_df = con.sql("SELECT * FROM main.fct_nba_live_edges ORDER BY ABS(home_edge_pts) DESC").df()
+    backtest_df = con.sql("SELECT * FROM main.fct_nba_elo_backtest ORDER BY game_date DESC").df()
+    ratings_df = con.sql("SELECT * FROM raw.nba_current_elo ORDER BY current_elo DESC").df()
     con.close()
-    return results_df, raw_df
+    return results_df, live_edges_df, backtest_df, ratings_df
 
-results_df, raw_df = load_data()
+results_df, live_edges_df, backtest_df, ratings_df = load_data()
 
-# Sidebar Filters
-st.sidebar.header("Filters")
-leagues = ["ALL"] + sorted(results_df["league"].unique().tolist())
-selected_league = st.sidebar.selectbox("Select League", leagues)
-only_sharp = st.sidebar.checkbox("Only Show Line Moves (> 0 pts)", value=False)
+tab1, tab2, tab3 = st.tabs(["🎯 Live NBA Elo Edges", "📈 Multi-Sport Line Board", "🧪 Elo Backtest Lab (2,951 Games)"])
 
-filtered_df = results_df.copy()
-if selected_league != "ALL":
-    filtered_df = filtered_df[filtered_df["league"] == selected_league]
-if only_sharp:
-    filtered_df = filtered_df[filtered_df["spread_movement"].abs() > 0]
+with tab1:
+    st.subheader("Tonight's NBA Rest-Adjusted Elo vs. Vegas Spreads")
+    st.dataframe(
+        live_edges_df[["matchup", "game_status", "home_elo", "away_elo", "home_days_rest", "away_days_rest", "model_home_margin", "vegas_spread_text", "home_edge_pts", "model_signal"]],
+        use_container_width=True,
+        hide_index=True
+    )
 
-# Top KPI Metrics
-graded_df = filtered_df[filtered_df["game_status"] == "Final"]
-sharp_graded = graded_df[graded_df["line_move_grade"].isin(["SHARP_SIDE_WON", "SHARP_SIDE_LOST"])]
-sharp_wins = (sharp_graded["line_move_grade"] == "SHARP_SIDE_WON").sum()
-sharp_win_rate = f"{(sharp_wins / len(sharp_graded) * 100):.1f}%" if len(sharp_graded) > 0 else "N/A"
-
-col1, col2, col3, col4 = st.columns(4)
-col1.metric("Tracked Games", len(filtered_df))
-col2.metric("Significant Moves (>=1.5)", (filtered_df["line_movement_flag"] == "SIGNIFICANT_MOVE").sum())
-col3.metric("Graded Final Games", len(graded_df))
-col4.metric("Sharp Line Move Win %", sharp_win_rate)
-
-# Main Board Table
-st.subheader("Live Odds Board & Automated Grading")
-display_cols = [
-    "league", "matchup", "game_status", "final_score",
-    "opening_spread_text", "closing_spread_text", "spread_movement",
-    "line_movement_flag", "closing_ats_result", "closing_total_result", "line_move_grade"
-]
-st.dataframe(filtered_df[display_cols], use_container_width=True, hide_index=True)
-
-# Interactive Line Movement Timeline Chart
-st.subheader("📈 Historical Line Movement Tracker")
-if not filtered_df.empty:
-    selected_matchup = st.selectbox("Select a Matchup to Inspect Snapshots", filtered_df["matchup"].unique())
-    game_history = raw_df[raw_df["matchup"] == selected_matchup]
+with tab2:
+    leagues = ["ALL"] + sorted(results_df["league"].unique().tolist())
+    selected_league = st.selectbox("Filter by League", leagues)
+    filtered_df = results_df if selected_league == "ALL" else results_df[results_df["league"] == selected_league]
     
-    if len(game_history) > 1:
-        st.line_chart(game_history.set_index("pulled_at_utc")[["parsed_spread", "over_under"]])
-    else:
-        st.info("Only 1 snapshot captured so far for this game—check back after the next hourly scheduled run to see the timeline curve!")
+    display_cols = [
+        "league", "matchup", "game_status", "final_score",
+        "opening_spread_text", "closing_spread_text", "spread_movement",
+        "line_movement_flag", "closing_ats_result", "closing_total_result"
+    ]
+    st.dataframe(filtered_df[display_cols], use_container_width=True, hide_index=True)
+
+with tab3:
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Historical Games Tested", f"{len(backtest_df):,}")
+    col2.metric("Straight-Up Win Accuracy", f"{backtest_df['straight_up_correct'].mean()*100:.2f}%")
+    mae = (backtest_df["actual_home_margin"] - backtest_df["predicted_home_margin"]).abs().mean()
+    col3.metric("Margin MAE (Points)", f"{mae:.2f}")
+
+    st.subheader("Current NBA Team Elo Power Rankings")
+    st.dataframe(ratings_df, use_container_width=True, hide_index=True)
