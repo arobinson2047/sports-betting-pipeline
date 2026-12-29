@@ -12,3 +12,4 @@ sources:
         description: "Latest post-game Elo ratings and last played date for every NBA team."
       - name: nba_injuries
         description: "Live NBA player injury reports pulled from ESPN."
+      - name: nba_player_logs

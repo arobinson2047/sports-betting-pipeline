@@ -7,11 +7,12 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 VENV_PYTHON = ROOT_DIR / "venv" / "Scripts" / "python.exe"
 VENV_DBT = ROOT_DIR / "venv" / "Scripts" / "dbt.exe"
 EXTRACT_SCRIPT = ROOT_DIR / "scripts" / "extract_odds.py"
+INJURY_SCRIPT = ROOT_DIR / "scripts" / "extract_injuries.py"
 BACKFILL_SCRIPT = ROOT_DIR / "scripts" / "backfill_nba.py"
+PLAYER_LOG_SCRIPT = ROOT_DIR / "scripts" / "extract_player_logs.py"
 ELO_SCRIPT = ROOT_DIR / "scripts" / "calculate_elo.py"
 DBT_PROJECT_DIR = ROOT_DIR / "sports_warehouse"
 LOG_FILE = ROOT_DIR / "pipeline.log"
-INJURY_SCRIPT = ROOT_DIR / "scripts" / "extract_injuries.py"
 
 def log(message: str):
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -31,12 +32,12 @@ def run_step(name: str, cmd: list[str], cwd: Path | None = None):
 
 def run_pipeline():
     log("=== Starting Full Sports Betting & Elo Pipeline ===")
-    run_step("1. Live Odds Extraction", [str(VENV_PYTHON), str(EXTRACT_SCRIPT)])
+    run_step("1. Live Odds Extraction (All Sports)", [str(VENV_PYTHON), str(EXTRACT_SCRIPT)])
     run_step("2. Live NBA Injury Report Sync", [str(VENV_PYTHON), str(INJURY_SCRIPT)])
     run_step("3. Recent NBA Results Sync", [str(VENV_PYTHON), str(BACKFILL_SCRIPT)])
-    run_step("4. Rest-Adjusted Elo Engine", [str(VENV_PYTHON), str(ELO_SCRIPT)])
-    run_step("5. dbt Build & Data Quality Tests", [str(VENV_DBT), "build"], cwd=DBT_PROJECT_DIR)
-
+    run_step("4. NBA Player Box Scores Sync", [str(VENV_PYTHON), str(PLAYER_LOG_SCRIPT)])
+    run_step("5. Rest-Adjusted Elo Engine", [str(VENV_PYTHON), str(ELO_SCRIPT)])
+    run_step("6. dbt Build & Data Quality Tests", [str(VENV_DBT), "build"], cwd=DBT_PROJECT_DIR)
     log("=== Pipeline Run Complete ===\n")
 
 if __name__ == "__main__":
