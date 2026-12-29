@@ -4,11 +4,6 @@ WITH logs AS (
     SELECT * FROM {{ ref('stg_nba_player_logs') }}
 ),
 
-latest_game_date AS (
-    SELECT MAX(game_date) AS max_date FROM logs
-),
-
--- Recent baseline (last 10 games) per player
 player_baseline AS (
     SELECT
         player_id,
@@ -19,20 +14,18 @@ player_baseline AS (
         ROUND(AVG(pts), 1) AS avg_pts,
         ROUND(AVG(reb), 1) AS avg_reb,
         ROUND(AVG(ast), 1) AS avg_ast,
-        ROUND(AVG(pra), 1) AS avg_pra,
+        ROUND(AVG(pra), 1) AS baseline_pra,
         ROUND(STDDEV(pra), 1) AS pra_volatility
     FROM logs
     GROUP BY 1, 2, 3
     HAVING COUNT(*) >= 5 AND AVG(minutes) >= 15.0
 ),
 
--- All team games in the window
 team_games AS (
     SELECT DISTINCT team_abbr, game_id
     FROM logs
 ),
 
--- Identify teammates currently listed as 'Out' tonight
 out_players AS (
     SELECT DISTINCT
         team_abbr,
@@ -42,7 +35,6 @@ out_players AS (
       AND team_abbr IS NOT NULL
 ),
 
--- Calculate With vs. Without splits for every active player + Out teammate pair
 splits AS (
     SELECT
         b.team_abbr,
@@ -53,12 +45,19 @@ splits AS (
         b.avg_pts,
         b.avg_reb,
         b.avg_ast,
-        b.avg_pra AS baseline_pra,
+        b.baseline_pra,
         b.pra_volatility,
         COUNT(CASE WHEN t_log.minutes >= 15 THEN 1 END) AS games_with,
-        ROUND(AVG(CASE WHEN t_log.minutes >= 15 THEN p_log.pra END), 1) AS pra_with,
         COUNT(CASE WHEN t_log.game_id IS NULL THEN 1 END) AS games_without,
-        ROUND(AVG(CASE WHEN t_log.game_id IS NULL THEN p_log.pra END), 1) AS pra_without
+        -- PRA Splits
+        ROUND(AVG(CASE WHEN t_log.minutes >= 15 THEN p_log.pra END), 1) AS pra_with,
+        ROUND(AVG(CASE WHEN t_log.game_id IS NULL THEN p_log.pra END), 1) AS pra_without,
+        -- Points + Rebounds (PR) Splits
+        ROUND(AVG(CASE WHEN t_log.minutes >= 15 THEN p_log.pr END), 1) AS pr_with,
+        ROUND(AVG(CASE WHEN t_log.game_id IS NULL THEN p_log.pr END), 1) AS pr_without,
+        -- Points + Assists (PA) Splits
+        ROUND(AVG(CASE WHEN t_log.minutes >= 15 THEN p_log.pa END), 1) AS pa_with,
+        ROUND(AVG(CASE WHEN t_log.game_id IS NULL THEN p_log.pa END), 1) AS pa_without
     FROM player_baseline b
     INNER JOIN out_players o
         ON b.team_abbr = o.team_abbr
@@ -72,7 +71,6 @@ splits AS (
         ON tg.game_id = t_log.game_id
        AND b.team_abbr = t_log.team_abbr
        AND t_log.player_name = o.out_teammate
-    -- Exclude players who are also Out tonight
     WHERE b.player_name NOT IN (SELECT out_teammate FROM out_players WHERE team_abbr = b.team_abbr)
     GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
 ),
@@ -98,9 +96,19 @@ SELECT
     s.avg_min,
     s.games_with,
     s.games_without,
+    -- PRA
     s.pra_with,
     s.pra_without,
     ROUND(s.pra_without - s.pra_with, 1) AS pra_injury_delta,
+    -- PR (Points + Rebounds)
+    s.pr_with,
+    s.pr_without,
+    ROUND(s.pr_without - s.pr_with, 1) AS pr_injury_delta,
+    -- PA (Points + Assists)
+    s.pa_with,
+    s.pa_without,
+    ROUND(s.pa_without - s.pa_with, 1) AS pa_injury_delta,
+    -- Component baselines
     s.avg_pts,
     s.avg_reb,
     s.avg_ast,

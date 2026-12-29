@@ -41,8 +41,11 @@ with tab1:
     st.dataframe(
         filtered_props[[
             "matchup", "vegas_spread_text", "team_abbr", "player_name", "out_teammate",
-            "prop_signal", "pra_with", "pra_without", "pra_injury_delta",
-            "games_with", "games_without", "avg_min", "avg_pts", "avg_reb", "avg_ast", "pra_volatility"
+            "prop_signal",
+            "pra_with", "pra_without", "pra_injury_delta",
+            "pr_without", "pr_injury_delta",
+            "pa_without", "pa_injury_delta",
+            "games_with", "games_without", "avg_min", "pra_volatility"
         ]],
         use_container_width=True,
         hide_index=True
