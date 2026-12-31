@@ -35,6 +35,10 @@ jobs:
       - name: Execute ETL, Elo Engine, dbt Build & Discord Alerts
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          EV_WEBHOOK_URL: ${{ secrets.EV_WEBHOOK_URL }}
+          INJURY_WEBHOOK_URL: ${{ secrets.INJURY_WEBHOOK_URL }}
+          FREE_WEBHOOK_URL: ${{ secrets.FREE_WEBHOOK_URL }}
+
         run: |
           python scripts/run_pipeline.py
 
