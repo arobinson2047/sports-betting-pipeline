@@ -21,3 +21,18 @@ models:
           - accepted_values:
               arguments:
                 values: ['HOME_COVER', 'AWAY_COVER', 'PUSH', 'PENDING']
+
+      - name: fct_correlated_slips
+        description: "Pre-built 2-leg cross-team PrizePicks stacks combining teammate injury PRA boosts with high game totals and low blowout risk."
+        columns:
+          - name: correlated_stack
+            tests:
+              - not_null
+              - unique
+          - name: combined_pra_boost
+            tests:
+              - not_null
+          - name: stack_tier
+            tests:
+              - accepted_values:
+                  values: ['ELITE_CORRELATED_STACK', 'STRONG_STACK_LOOK', 'MODERATE_STACK']
