@@ -1,4 +1,4 @@
-code = '''import streamlit as st
+import streamlit as st
 import duckdb
 import pandas as pd
 from pathlib import Path
@@ -148,16 +148,12 @@ def style_signal_badges(val):
             "WIN",
             "OVER",
             "HIGH_EV",
+            "ELITE_CORRELATED_STACK",  # <-- ADD THIS LINE
         ]
     ):
         return "background-color: rgba(16, 185, 129, 0.22); color: #34D399; font-weight: 700;"
-    if any(k in s for k in ["SOLID_BOOST", "MINOR_MOVE", "HOME_COVER", "AWAY_COVER", "MODERATE"]):
+    if any(k in s for k in ["SOLID_BOOST", "MINOR_MOVE", "HOME_COVER", "AWAY_COVER", "MODERATE", "STRONG_STACK_LOOK"]):  # <-- ADD "STRONG_STACK_LOOK" HERE
         return "background-color: rgba(59, 130, 246, 0.22); color: #60A5FA; font-weight: 600;"
-    if any(k in s for k in ["LOSS", "SHARP_SIDE_LOST", "UNDER", "FADE"]):
-        return "background-color: rgba(239, 68, 68, 0.20); color: #F87171; font-weight: 600;"
-    if any(k in s for k in ["NO_EDGE", "NO_MOVE", "PENDING", "NEUTRAL"]):
-        return "color: #8B949E;"
-    return ""
 
 
 def style_ev_numbers(val):
@@ -388,13 +384,6 @@ with tab5:
         if {"team_abbr", "current_elo"}.issubset(ratings_df.columns):
             st.bar_chart(ratings_df.set_index("team_abbr")["current_elo"])
         st.dataframe(ratings_df, use_container_width=True, hide_index=True)
-'''
-
-with open("app.py", "w", encoding="utf-8") as f:
-    f.write(code)
-
-compile(code, "app.py", "exec")
-print("Saved app.py successfully, lines:", len(code.splitlines()))
 
 with tab6:
     st.subheader("🔗 Cross-Team Correlated PrizePicks Stacks")
@@ -406,3 +395,4 @@ with tab6:
         st.dataframe(styled_slips, use_container_width=True, hide_index=True)
     else:
         st.info("No correlated cross-team stacks available right now.")
+
