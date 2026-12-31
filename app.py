@@ -1,394 +1,254 @@
-code = '''import streamlit as st
-import duckdb
+from datetime import date, datetime
+
+import altair as alt
 import pandas as pd
-from pathlib import Path
+import streamlit as st
+from google.cloud import bigquery
+from google.oauth2.service_account import Credentials
 
-st.set_page_config(
-    page_title="Sports +EV, CLV & NBA Elo Warehouse",
-    page_icon="📊",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
+st.set_page_config(page_icon="📥", page_title="Download App")
 
-st.markdown(
+
+def icon(emoji: str):
+    """Shows an emoji as a Notion-style page icon."""
+    st.write(
+        f'<span style="font-size: 78px; line-height: 1">{emoji}</span>',
+        unsafe_allow_html=True,
+    )
+
+
+# Share the connector across all users connected to the app
+@st.experimental_singleton()
+def get_connector():
+    """Create a connector using credentials filled in Streamlit secrets"""
+    credentials = Credentials.from_service_account_info(st.secrets["bigquery"])
+    connector = bigquery.Client(credentials=credentials)
+    return connector
+
+
+@st.experimental_memo(ttl=24 * 60 * 60)
+def get_data_frame_from_raw_sql(_connector, query: str) -> pd.DataFrame:
+    return _connector.query(query).to_dataframe()
+
+
+big_query_connector = get_connector()
+get_data_frame_from_raw_sql(big_query_connector, "SELECT 'foo'")
+
+
+def monthly_downloads(start_date):
+    df = get_data_frame_from_raw_sql(
+        big_query_connector,
+        f"""
+        SELECT
+            date_trunc(date, MONTH) as date,
+            project,
+            SUM(downloads) as downloads
+        FROM streamlit.streamlit.pypi_downloads
+        WHERE date >= '{start_date}'
+            AND project IN ('pandas', 'keras', 'torch', 'tensorflow', 'numpy', 'sci-kit learn')
+        GROUP BY 1,2
+        ORDER BY 1,2 ASC
+        """,
+    )
+
+    # Percentage difference (between 0-1) of downloads of current vs previous month
+    df["delta"] = (df.groupby(["project"])["downloads"].pct_change()).fillna(0)
+    # BigQuery returns the date column as type dbdate, which is not supported by Altair/Vegalite
+    df["date"] = df["date"].astype("datetime64")
+
+    return df
+
+
+def weekly_downloads(start_date):
+    df = get_data_frame_from_raw_sql(
+        big_query_connector,
+        f"""
+        SELECT
+            date_trunc(date, WEEK) as date,
+            project,
+            SUM(downloads) as downloads
+        FROM streamlit.streamlit.pypi_downloads
+        WHERE date >= '{start_date}'
+            AND project IN ('pandas', 'keras', 'torch', 'tensorflow', 'numpy', 'sci-kit learn')
+        GROUP BY 1,2
+        HAVING date_diff(CURRENT_DATE(), max(date_trunc(date, WEEK)), DAY) >=7
+        ORDER BY 1,2 ASC
+        """,
+    )
+    # Percentage difference (between 0-1) of downloads of current vs previous month
+    df["delta"] = (df.groupby(["project"])["downloads"].pct_change()).fillna(0)
+    # BigQuery returns the date column as type dbdate, which is not supported by Altair/Vegalite
+    df["date"] = df["date"].astype("datetime64")
+
+    return df
+
+
+def plot_all_downloads(
+    source, x="date", y="downloads", group="project", axis_scale="linear"
+):
+
+    if st.checkbox("View logarithmic scale"):
+        axis_scale = "log"
+
+    brush = alt.selection_interval(encodings=["x"], empty="all")
+
+    click = alt.selection_multi(encodings=["color"])
+
+    lines = (
+        (
+            alt.Chart(source)
+            .mark_line(point=True)
+            .encode(
+                x=x,
+                y=alt.Y("downloads", scale=alt.Scale(type=f"{axis_scale}")),
+                color=group,
+                tooltip=[
+                    "date",
+                    "project",
+                    "downloads",
+                    alt.Tooltip("delta", format=".2%"),
+                ],
+            )
+        )
+        .add_selection(brush)
+        .properties(width=550)
+        .transform_filter(click)
+    )
+
+    bars = (
+        alt.Chart(source)
+        .mark_bar()
+        .encode(
+            y=group,
+            color=group,
+            x=alt.X("downloads:Q", scale=alt.Scale(type=f"{axis_scale}")),
+            tooltip=["date", "downloads", alt.Tooltip("delta", format=".2%")],
+        )
+        .transform_filter(brush)
+        .properties(width=550)
+        .add_selection(click)
+    )
+
+    return lines & bars
+
+
+def pandasamlit_downloads(source, x="date", y="downloads"):
+    # Create a selection that chooses the nearest point & selects based on x-value
+    hover = alt.selection_single(
+        fields=[x],
+        nearest=True,
+        on="mouseover",
+        empty="none",
+    )
+
+    lines = (
+        alt.Chart(source)
+        .mark_line(point="transparent")
+        .encode(x=x, y=y)
+        .transform_calculate(color='datum.delta < 0 ? "red" : "green"')
+    )
+
+    # Draw points on the line, highlight based on selection, color based on delta
+    points = (
+        lines.transform_filter(hover)
+        .mark_circle(size=65)
+        .encode(color=alt.Color("color:N", scale=None))
+    )
+
+    # Draw an invisible rule at the location of the selection
+    tooltips = (
+        alt.Chart(source)
+        .mark_rule(opacity=0)
+        .encode(
+            x=x,
+            y=y,
+            tooltip=[x, y, alt.Tooltip("delta", format=".2%")],
+        )
+        .add_selection(hover)
+    )
+
+    return (lines + points + tooltips).interactive()
+
+
+def main():
+
+    # Note that page title/favicon are set in the __main__ clause below,
+    # so they can also be set through the mega multipage app (see ../pandas_app.py).
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        start_date = st.date_input(
+            "Select start date",
+            date(2020, 1, 1),
+            min_value=datetime.strptime("2020-01-01", "%Y-%m-%d"),
+            max_value=datetime.now(),
+        )
+
+    with col2:
+        time_frame = st.selectbox(
+            "Select weekly or monthly downloads", ("weekly", "monthly")
+        )
+
+    # PREPARING DATA FOR WEEKLY AND MONTHLY
+
+    df_monthly = monthly_downloads(start_date)
+    df_weekly = weekly_downloads(start_date)
+
+    pandas_data_monthly = df_monthly[df_monthly["project"] == "pandas"]
+    pandas_data_weekly = df_weekly[df_weekly["project"] == "pandas"]
+
+    package_names = df_monthly["project"].unique()
+
+    if time_frame == "weekly":
+        selected_data_streamlit = pandas_data_weekly
+        selected_data_all = df_weekly
+    else:
+        selected_data_streamlit = pandas_data_monthly
+        selected_data_all = df_monthly
+
+    ## PANDAS DOWNLOADS
+
+    st.header("Pandas downloads")
+
+    st.altair_chart(
+        pandasamlit_downloads(selected_data_streamlit), use_container_width=True
+    )
+
+    # OTHER DOWNLOADS
+
+    st.header("Compare other package downloads")
+
+    instructions = """
+    Click and drag line chart to select and pan date interval\n
+    Hover over bar chart to view downloads\n
+    Click on a bar to highlight that package
     """
-    <style>
-        .block-container { padding-top: 1.4rem; padding-bottom: 2.5rem; }
-        div[data-testid="stMetric"] {
-            background-color: #161B22;
-            border: 1px solid #30363D;
-            padding: 14px 18px;
-            border-radius: 10px;
-        }
-        .hero-card {
-            background: linear-gradient(145deg, #161B22 0%, #0D1117 100%);
-            border: 1px solid #30363D;
-            border-left: 4px solid #10B981;
-            border-radius: 10px;
-            padding: 16px 18px;
-            height: 100%;
-        }
-        .hero-badge {
-            display: inline-block;
-            background-color: rgba(16, 185, 129, 0.16);
-            color: #34D399;
-            border: 1px solid rgba(16, 185, 129, 0.35);
-            font-size: 0.72rem;
-            font-weight: 700;
-            padding: 2px 8px;
-            border-radius: 999px;
-            margin-bottom: 8px;
-            text-transform: uppercase;
-        }
-        .hero-title { font-size: 1.08rem; font-weight: 700; color: #F0F6FC; margin-bottom: 4px; }
-        .hero-sub { font-size: 0.86rem; color: #8B949E; margin-bottom: 10px; }
-        .hero-stat { font-size: 1.25rem; font-weight: 800; color: #10B981; }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-st.title("📊 Multi-Sport +EV, CLV & NBA Elo Data Warehouse")
-st.caption("Automated ELT Pipeline • Python • dbt • DuckDB • GitHub Actions CI/CD")
-
-with st.expander("📘 Quick Guide: How to Read These Stats (For Beginners & Demos)", expanded=False):
-    g1, g2, g3 = st.columns(3)
-    with g1:
-        st.markdown(
-            "**1. Spreads & Moneylines**\\n"
-            "* **`-` (Minus) = Favorite:** Must win by *more* than the spread (`-5.5`), or risk that amount to win `$100` on a Moneyline (`-150`).\\n"
-            "* **`+` (Plus) = Underdog:** Can lose by *fewer* than the spread (`+5.5`), or win that profit on a `$100` Moneyline (`+130`)."
-        )
-    with g2:
-        st.markdown(
-            "**2. +EV & Closing Line Value (CLV)**\\n"
-            "* **`+EV %`:** Flags when a sportsbook offers better odds than the de-vigged sharp market consensus.\\n"
-            "* **`Quarter-Kelly`:** Recommended conservative bankroll sizing (`0.25x` Kelly).\\n"
-            "* **`CLV`:** Beating the closing line before tip-off."
-        )
-    with g3:
-        st.markdown(
-            "**3. NBA Elo & PrizePicks Splits**\\n"
-            "* **`Elo Rating`:** Team power rating (`1500` = average), adjusted for rest days and missing starters.\\n"
-            "* **`PrizePicks Splits`:** Shows how much a healthy player's `PRA` jumps when a star teammate is `Out`."
-        )
-
-DB_PATH = str(Path(__file__).resolve().parent / "sports_warehouse" / "dev.duckdb")
-
-
-def safe_query(con, query: str) -> pd.DataFrame:
-    try:
-        return con.sql(query).df()
-    except Exception:
-        return pd.DataFrame()
-
-
-def pick_col(df: pd.DataFrame, candidates: list[str]) -> str | None:
-    for c in candidates:
-        if c in df.columns:
-            return c
-    return None
-
-
-def render_hero_card(badge: str, title: str, subtitle: str, stat: str) -> str:
-    return (
-        '<div class="hero-card">'
-        f'<div class="hero-badge">{badge}</div>'
-        f'<div class="hero-title">{title}</div>'
-        f'<div class="hero-sub">{subtitle}</div>'
-        f'<div class="hero-stat">{stat}</div>'
-        "</div>"
+    select_packages = st.multiselect(
+        "Select Python packages to compare",
+        package_names,
+        default=[
+            "pandas",
+            "keras",
+        ],
+        help=instructions,
     )
 
+    select_packages_df = pd.DataFrame(select_packages).rename(columns={0: "project"})
 
-@st.cache_data(ttl=120)
-def load_all_tables():
-    if not Path(DB_PATH).exists():
-        return [pd.DataFrame()] * 6
-    con = duckdb.connect(DB_PATH, read_only=True)
-    ev_df = safe_query(con, "SELECT * FROM main.fct_ev_opportunities")
-    live_edges_df = safe_query(con, "SELECT * FROM main.fct_nba_live_edges")
-    player_edges_df = safe_query(con, "SELECT * FROM main.fct_nba_player_injury_edges")
-    results_df = safe_query(con, "SELECT * FROM main.fct_betting_results")
-    backtest_df = safe_query(con, "SELECT * FROM main.fct_nba_elo_backtest")
-    ratings_df = safe_query(con, "SELECT * FROM raw.nba_current_elo ORDER BY current_elo DESC")
-    con.close()
+    if not select_packages:
+        st.stop()
 
-    if not ev_df.empty and "ev_pct" in ev_df.columns:
-        ev_df = ev_df.sort_values("ev_pct", ascending=False)
-    if not live_edges_df.empty and "home_edge_pts" in live_edges_df.columns:
-        live_edges_df = live_edges_df.reindex(
-            live_edges_df["home_edge_pts"].abs().sort_values(ascending=False).index
-        )
-    if not player_edges_df.empty and "pra_injury_delta" in player_edges_df.columns:
-        player_edges_df = player_edges_df.sort_values("pra_injury_delta", ascending=False)
-    if not results_df.empty and "game_timestamp_utc" in results_df.columns:
-        results_df = results_df.sort_values("game_timestamp_utc", ascending=False)
-    if not backtest_df.empty and "game_date" in backtest_df.columns:
-        backtest_df = backtest_df.sort_values("game_date", ascending=False)
-
-    return ev_df, live_edges_df, player_edges_df, results_df, backtest_df, ratings_df
-
-
-ev_df, live_edges_df, player_edges_df, results_df, backtest_df, ratings_df = load_all_tables()
-
-
-def style_signal_badges(val):
-    s = str(val).upper()
-    if any(
-        k in s
-        for k in [
-            "VALUE_HOME",
-            "VALUE_AWAY",
-            "STRONG_PRIZEPICKS",
-            "SIGNIFICANT_MOVE",
-            "SHARP_SIDE_WON",
-            "WIN",
-            "OVER",
-            "HIGH_EV",
-        ]
-    ):
-        return "background-color: rgba(16, 185, 129, 0.22); color: #34D399; font-weight: 700;"
-    if any(k in s for k in ["SOLID_BOOST", "MINOR_MOVE", "HOME_COVER", "AWAY_COVER", "MODERATE"]):
-        return "background-color: rgba(59, 130, 246, 0.22); color: #60A5FA; font-weight: 600;"
-    if any(k in s for k in ["LOSS", "SHARP_SIDE_LOST", "UNDER", "FADE"]):
-        return "background-color: rgba(239, 68, 68, 0.20); color: #F87171; font-weight: 600;"
-    if any(k in s for k in ["NO_EDGE", "NO_MOVE", "PENDING", "NEUTRAL"]):
-        return "color: #8B949E;"
-    return ""
-
-
-def style_ev_numbers(val):
-    try:
-        num = float(val)
-        if num >= 3.0:
-            return "background-color: rgba(16, 185, 129, 0.25); color: #34D399; font-weight: 700;"
-        if num > 0:
-            return "background-color: rgba(16, 185, 129, 0.12); color: #6EE7B7; font-weight: 600;"
-    except (ValueError, TypeError):
-        pass
-    return ""
-
-
-st.subheader("🔥 Top Model Edges Today")
-h1, h2, h3 = st.columns(3)
-
-with h1:
-    if not ev_df.empty and "ev_pct" in ev_df.columns and ev_df["ev_pct"].max() > 0:
-        top_ev = ev_df.iloc[0]
-        matchup_c = pick_col(ev_df, ["matchup", "game", "event_name", "away_team"])
-        book_c = pick_col(ev_df, ["sportsbook", "bookmaker", "book_title", "book_key"])
-        side_c = pick_col(ev_df, ["selection", "outcome_name", "side", "team", "bet_side"])
-        price_c = pick_col(ev_df, ["american_odds", "price", "odds_american", "book_odds"])
-        title_txt = (
-            f"{top_ev[side_c]} ({top_ev[price_c]})"
-            if side_c and price_c
-            else str(top_ev.get(matchup_c, "Top +EV Play"))
-        )
-        sub_txt = f"{top_ev.get(matchup_c, '')} • Book: {top_ev.get(book_c, 'Best Price')}"
-        stat_txt = f"+{top_ev['ev_pct']:.2f}% EV"
-    else:
-        title_txt, sub_txt, stat_txt = (
-            "Scanning Multi-Book Lines",
-            "Waiting for next pre-game +EV discrepancy",
-            "0.00% EV",
-        )
-    st.markdown(
-        render_hero_card("💰 Top +EV Market Edge", title_txt, sub_txt, stat_txt),
-        unsafe_allow_html=True,
-    )
-
-with h2:
-    if not live_edges_df.empty and "home_edge_pts" in live_edges_df.columns:
-        top_nba = live_edges_df.iloc[0]
-        title_txt = (
-            f"{top_nba.get('away_team', 'AWAY')} @ {top_nba.get('home_team', 'HOME')} — "
-            f"{top_nba.get('model_signal', 'MODEL_EDGE')}"
-        )
-        sub_txt = f"Vegas Line: {top_nba.get('vegas_spread_text', '')} | Injury-Adjusted Elo"
-        stat_txt = f"{abs(float(top_nba['home_edge_pts'])):.1f} pt Model Edge"
-    else:
-        title_txt, sub_txt, stat_txt = (
-            "No NBA Slate Active",
-            "Next NBA slate loads automatically before tip-off",
-            "Standby",
-        )
-    st.markdown(
-        render_hero_card("🎯 Top NBA Elo Spread Edge", title_txt, sub_txt, stat_txt),
-        unsafe_allow_html=True,
-    )
-
-with h3:
-    if not player_edges_df.empty and "pra_injury_delta" in player_edges_df.columns:
-        top_prop = player_edges_df.iloc[0]
-        player_c = pick_col(player_edges_df, ["player_name", "player", "beneficiary_player"])
-        team_c = pick_col(player_edges_df, ["team_abbr", "team"])
-        out_c = pick_col(player_edges_df, ["out_teammates", "missing_star", "injured_teammate"])
-        title_txt = (
-            f"{top_prop.get(player_c, 'Top Usage Beneficiary')} ({top_prop.get(team_c, 'NBA')})"
-        )
-        sub_txt = (
-            f"With {top_prop[out_c]} Out"
-            if out_c and pd.notna(top_prop[out_c])
-            else "Teammate Injury Usage Split"
-        )
-        stat_txt = f"+{float(top_prop['pra_injury_delta']):.1f} PRA Boost"
-    else:
-        title_txt, sub_txt, stat_txt = (
-            "No Injury Usage Splits Yet",
-            "Updates automatically when starters are ruled Out",
-            "Standby",
-        )
-    st.markdown(
-        render_hero_card("🏀 Top PrizePicks Usage Split", title_txt, sub_txt, stat_txt),
-        unsafe_allow_html=True,
-    )
-
-st.write("")
-
-k1, k2, k3, k4 = st.columns(4)
-ev_count = int((ev_df["ev_pct"] > 0).sum()) if not ev_df.empty and "ev_pct" in ev_df.columns else 0
-nba_edge_count = (
-    int(live_edges_df["model_signal"].astype(str).str.startswith("VALUE").sum())
-    if not live_edges_df.empty and "model_signal" in live_edges_df.columns
-    else 0
-)
-prop_count = (
-    int((player_edges_df["prop_signal"] == "STRONG_PRIZEPICKS_LOOK").sum())
-    if not player_edges_df.empty and "prop_signal" in player_edges_df.columns
-    else 0
-)
-win_acc = (
-    f"{backtest_df['straight_up_correct'].mean() * 100:.1f}%"
-    if not backtest_df.empty and "straight_up_correct" in backtest_df.columns
-    else "N/A"
-)
-
-k1.metric("Live +EV Plays", ev_count)
-k2.metric("NBA Model Value Edges", nba_edge_count)
-k3.metric("Strong PrizePicks Boosts", prop_count)
-k4.metric("Historical Elo Win %", win_acc)
-
-st.divider()
-
-tab1, tab2, tab3, tab4, tab5 = st.tabs(
-    [
-        "💰 Multi-Book +EV Scanner",
-        "🎯 NBA Elo Edges & Injuries",
-        "🏀 PrizePicks Injury Boosts",
-        "📈 Line Movement & Grading",
-        "🧪 Elo Backtest & Power Rankings",
+    filtered_df = selected_data_all[
+        selected_data_all["project"].isin(select_packages_df["project"])
     ]
+
+    st.altair_chart(plot_all_downloads(filtered_df), use_container_width=True)
+
+
+st.title("Downloads")
+st.write(
+    "Metrics on how often Pandas is being downloaded from PyPI (Python's main "
+    "package repository, i.e. where `pip install pandas` downloads the package from)."
 )
-
-with tab1:
-    st.subheader("Multi-Sportsbook Positive Expected Value (+EV) Opportunities")
-    if ev_df.empty:
-        st.info(
-            "No active +EV rows available right now—check back after the next 2-hour GitHub Actions pipeline sync."
-        )
-    else:
-        min_ev = st.slider("Minimum +EV % Threshold", 0.0, 10.0, 0.5, 0.5)
-        shown_ev = ev_df[ev_df["ev_pct"] >= min_ev] if "ev_pct" in ev_df.columns else ev_df
-        styled_ev = shown_ev.style
-        if "ev_pct" in shown_ev.columns:
-            styled_ev = styled_ev.map(style_ev_numbers, subset=["ev_pct"])
-        badge_cols = [c for c in ["ev_tier", "signal", "market_type"] if c in shown_ev.columns]
-        if badge_cols:
-            styled_ev = styled_ev.map(style_signal_badges, subset=badge_cols)
-        st.dataframe(styled_ev, use_container_width=True, hide_index=True)
-
-with tab2:
-    st.subheader("Rest- & Injury-Adjusted NBA Elo vs. Sportsbook Spreads")
-    if not live_edges_df.empty:
-        badge_cols = [c for c in ["model_signal"] if c in live_edges_df.columns]
-        styled_edges = (
-            live_edges_df.style.map(style_signal_badges, subset=badge_cols)
-            if badge_cols
-            else live_edges_df
-        )
-        st.dataframe(styled_edges, use_container_width=True, hide_index=True)
-    else:
-        st.info("No NBA games currently scheduled on the board.")
-
-with tab3:
-    st.subheader("PrizePicks Player Usage Splits When Star Teammates Are Out")
-    if not player_edges_df.empty:
-        c1, c2 = st.columns(2)
-        min_pra = c1.slider("Minimum PRA Boost (+Pts/Reb/Ast)", 0.0, 15.0, 2.5, 0.5)
-        no_blowouts = c2.checkbox("Filter Out Blowout Risks (Spread > 8.5 pts)", value=True)
-        filt_props = (
-            player_edges_df[player_edges_df["pra_injury_delta"] >= min_pra]
-            if "pra_injury_delta" in player_edges_df.columns
-            else player_edges_df.copy()
-        )
-        if no_blowouts and "abs_spread" in filt_props.columns:
-            filt_props = filt_props[filt_props["abs_spread"].fillna(0) <= 8.5]
-        badge_cols = [c for c in ["prop_signal"] if c in filt_props.columns]
-        styled_props = (
-            filt_props.style.map(style_signal_badges, subset=badge_cols)
-            if badge_cols
-            else filt_props
-        )
-        st.dataframe(styled_props, use_container_width=True, hide_index=True)
-    else:
-        st.info("No qualifying teammate injury splits for today's slate.")
-
-with tab4:
-    st.subheader("Multi-Sport Opening vs. Closing Lines & Automated Grading")
-    if not results_df.empty:
-        if "league" in results_df.columns:
-            leagues = ["ALL"] + sorted(results_df["league"].dropna().unique().tolist())
-            sel_league = st.selectbox("Filter by League", leagues)
-            filt_res = (
-                results_df if sel_league == "ALL" else results_df[results_df["league"] == sel_league]
-            )
-        else:
-            filt_res = results_df
-        badge_cols = [
-            c
-            for c in [
-                "line_movement_flag",
-                "closing_ats_result",
-                "closing_total_result",
-                "line_move_grade",
-            ]
-            if c in filt_res.columns
-        ]
-        styled_res = (
-            filt_res.style.map(style_signal_badges, subset=badge_cols)
-            if badge_cols
-            else filt_res
-        )
-        st.dataframe(styled_res, use_container_width=True, hide_index=True)
-    else:
-        st.info("No historical line movement or graded games found.")
-
-with tab5:
-    if not backtest_df.empty:
-        b1, b2, b3 = st.columns(3)
-        b1.metric("Historical Games Backtested", f"{len(backtest_df):,}")
-        if "straight_up_correct" in backtest_df.columns:
-            b2.metric(
-                "Straight-Up Win Accuracy",
-                f"{backtest_df['straight_up_correct'].mean() * 100:.2f}%",
-            )
-        if {"actual_home_margin", "predicted_home_margin"}.issubset(backtest_df.columns):
-            mae = (
-                (backtest_df["actual_home_margin"] - backtest_df["predicted_home_margin"])
-                .abs()
-                .mean()
-            )
-            b3.metric("Average Margin Error (MAE)", f"{mae:.2f} pts")
-    st.subheader("Current NBA Team Elo Power Rankings")
-    if not ratings_df.empty:
-        if {"team_abbr", "current_elo"}.issubset(ratings_df.columns):
-            st.bar_chart(ratings_df.set_index("team_abbr")["current_elo"])
-        st.dataframe(ratings_df, use_container_width=True, hide_index=True)
-'''
-
-with open("app.py", "w", encoding="utf-8") as f:
-    f.write(code)
-
-compile(code, "app.py", "exec")
-print("Saved app.py successfully, lines:", len(code.splitlines()))
+main()
