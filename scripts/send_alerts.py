@@ -221,12 +221,13 @@ def run_alerts():
     if free_preview_embeds and free_webhook:
         post_discord(free_webhook, free_preview_embeds[:1], username="Daily Free Edge")
 
-        if new_keys:
-        con.executemany("INSERT OR IGNORE INTO raw.sent_alerts VALUES (?, ?, ?, ?)", new_keys)
+    if new_keys:
+        unique_keys = list({row[0]: row for row in new_keys}.values())
+        con.executemany("INSERT OR IGNORE INTO raw.sent_alerts VALUES (?, ?, ?, ?)", unique_keys)
         print(f"Dispatched {total_sent} new Discord alert(s) across configured channels.")
-
     else:
         print("No new unalerted edges, +EV plays, stacks, or sharp moves found.")
+
 
     con.close()
 
