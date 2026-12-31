@@ -104,7 +104,7 @@ def render_hero_card(badge: str, title: str, subtitle: str, stat: str) -> str:
 @st.cache_data(ttl=120)
 def load_all_tables():
     if not Path(DB_PATH).exists():
-        return [pd.DataFrame()] * 6
+        return [pd.DataFrame()] * 7
     con = duckdb.connect(DB_PATH, read_only=True)
     ev_df = safe_query(con, "SELECT * FROM main.fct_ev_opportunities")
     live_edges_df = safe_query(con, "SELECT * FROM main.fct_nba_live_edges")
@@ -112,6 +112,7 @@ def load_all_tables():
     results_df = safe_query(con, "SELECT * FROM main.fct_betting_results")
     backtest_df = safe_query(con, "SELECT * FROM main.fct_nba_elo_backtest")
     ratings_df = safe_query(con, "SELECT * FROM raw.nba_current_elo ORDER BY current_elo DESC")
+    slips_df = safe_query(con, "SELECT * FROM main.fct_correlated_slips ORDER BY slip_synergy_score DESC")
     con.close()
 
     if not ev_df.empty and "ev_pct" in ev_df.columns:
@@ -127,10 +128,11 @@ def load_all_tables():
     if not backtest_df.empty and "game_date" in backtest_df.columns:
         backtest_df = backtest_df.sort_values("game_date", ascending=False)
 
-    return ev_df, live_edges_df, player_edges_df, results_df, backtest_df, ratings_df
+    return ev_df, live_edges_df, player_edges_df, results_df, backtest_df, ratings_df, slips_df
 
 
-ev_df, live_edges_df, player_edges_df, results_df, backtest_df, ratings_df = load_all_tables()
+ev_df, live_edges_df, player_edges_df, results_df, backtest_df, ratings_df, slips_df = load_all_tables()
+
 
 
 def style_signal_badges(val):
@@ -271,13 +273,14 @@ k4.metric("Historical Elo Win %", win_acc)
 
 st.divider()
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs(
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
     [
         "💰 Multi-Book +EV Scanner",
         "🎯 NBA Elo Edges & Injuries",
         "🏀 PrizePicks Injury Boosts",
         "📈 Line Movement & Grading",
         "🧪 Elo Backtest & Power Rankings",
+        "🔗 Correlated Slips",
     ]
 )
 
@@ -392,3 +395,14 @@ with open("app.py", "w", encoding="utf-8") as f:
 
 compile(code, "app.py", "exec")
 print("Saved app.py successfully, lines:", len(code.splitlines()))
+
+with tab6:
+    st.subheader("🔗 Cross-Team Correlated PrizePicks Stacks")
+    if not slips_df.empty:
+        tiers = ["ALL"] + sorted(slips_df["stack_tier"].dropna().unique().tolist())
+        sel_tier = st.selectbox("Filter by Stack Tier", tiers)
+        shown_slips = slips_df if sel_tier == "ALL" else slips_df[slips_df["stack_tier"] == sel_tier]
+        styled_slips = shown_slips.style.map(style_signal_badges, subset=["stack_tier"]) if "stack_tier" in shown_slips.columns else shown_slips
+        st.dataframe(styled_slips, use_container_width=True, hide_index=True)
+    else:
+        st.info("No correlated cross-team stacks available right now.")
