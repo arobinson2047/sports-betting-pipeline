@@ -1,9 +1,11 @@
 # Multi-Sport +EV, Closing Line Value (CLV) & NBA Elo Data Warehouse
 
 [![Pipeline CI/CD](https://github.com)](https://github.com)
-[![Streamlit App](https://streamlit.io)](https://streamlit.io)
+[![Live Streamlit App](https://shields.io)](https://streamlit.app)
 
-An end-to-end, automated sports betting data engineering and analytics platform built with **Python, dbt, DuckDB, Streamlit, Docker, and GitHub Actions**. 
+An end-to-end, automated sports betting data engineering and analytics platform built with **Python, dbt, DuckDB, Streamlit, Docker, and GitHub Actions**.
+
+**Live Interactive Dashboard:** [sports-ev-elo-warehouse.streamlit.app](https://streamlit.app)
 
 The pipeline ingests live multi-sport odds across multiple sportsbooks, tracks player injury reports and box-score logs, computes rest- and injury-adjusted NBA Elo ratings without look-ahead bias, calculates de-vigged Closing Line Value (CLV) and Positive Expected Value (`+EV`) opportunities, enforces automated dbt data contracts, and dispatches deduplicated alerts to Discord.
 
