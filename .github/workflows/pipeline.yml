@@ -38,7 +38,6 @@ jobs:
           EV_WEBHOOK_URL: ${{ secrets.EV_WEBHOOK_URL }}
           INJURY_WEBHOOK_URL: ${{ secrets.INJURY_WEBHOOK_URL }}
           FREE_WEBHOOK_URL: ${{ secrets.FREE_WEBHOOK_URL }}
-
         run: |
           python scripts/run_pipeline.py
 
