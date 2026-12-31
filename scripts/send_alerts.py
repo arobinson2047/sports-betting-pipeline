@@ -20,16 +20,23 @@ def get_env_var(key: str, default: str = "") -> str:
     return default
 
 
-def post_discord(webhook_url: str, embeds: list[dict], username: str = "Sports +EV & Elo Bot"):
+def post_discord(webhook_url: str, embeds: list[dict], username: str = "Sports +EV & Elo Bot") -> bool:
     if not webhook_url or not embeds:
-        return
-    for i in range(0, len(embeds), 10):
-        payload = {
-            "username": username,
-            "embeds": embeds[i : i + 10],
-        }
-        resp = requests.post(webhook_url, json=payload, timeout=15)
-        resp.raise_for_status()
+        return False
+    clean_url = webhook_url.removesuffix("/github").strip()
+    try:
+        for i in range(0, len(embeds), 10):
+            payload = {
+                "username": username,
+                "embeds": embeds[i : i + 10],
+            }
+            resp = requests.post(clean_url, json=payload, timeout=15)
+            resp.raise_for_status()
+        return True
+    except Exception as exc:
+        print(f"Warning: Discord webhook failed for {username}: {exc}")
+        return False
+
 
 
 def run_alerts():
