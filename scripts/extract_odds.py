@@ -1,3 +1,5 @@
+import gzip
+import json
 import requests
 import pandas as pd
 import duckdb
@@ -24,6 +26,7 @@ HEADERS = {"User-Agent": "Mozilla/5.0"}
 host = "site.api" + ".espn.com"
 
 rows = []
+raw_archive_batch = {}
 pulled_at = datetime.now(timezone.utc)
 
 # 1. Extract Team Sports (NBA, NCAAB, NFL, NCAAF, NHL, Soccer)
@@ -33,6 +36,7 @@ for league_code, (sport, league_slug) in TEAM_LEAGUES.items():
         response = requests.get(url, headers=HEADERS, timeout=15)
         response.raise_for_status()
         data = response.json()
+        raw_archive_batch[league_code] = data
     except Exception as e:
         print(f"Warning: Failed to fetch {league_code}: {e}")
         continue
@@ -44,11 +48,10 @@ for league_code, (sport, league_slug) in TEAM_LEAGUES.items():
         home = next((c for c in competitors if c.get("homeAway") == "home"), competitors[0])
         away = next((c for c in competitors if c.get("homeAway") == "away"), competitors[1])
 
-        odds_list = comp.get("odds", [])
-        odds = odds_list[0] if odds_list else {}
-
         odds_list = comp.get("odds") or []
         odds = odds_list[0] if (odds_list and isinstance(odds_list[0], dict)) else {}
+        home_odds = odds.get("homeTeamOdds") or {}
+        away_odds = odds.get("awayTeamOdds") or {}
 
         rows.append({
             "pulled_at_utc": pulled_at,
@@ -65,8 +68,11 @@ for league_code, (sport, league_slug) in TEAM_LEAGUES.items():
             "odds_provider": (odds.get("provider") or {}).get("name"),
             "spread_details": odds.get("details"),
             "over_under": odds.get("overUnder"),
+            "home_moneyline": home_odds.get("moneyLine"),
+            "away_moneyline": away_odds.get("moneyLine"),
+            "home_spread_odds": home_odds.get("spreadOdds"),
+            "away_spread_odds": away_odds.get("spreadOdds"),
         })
-
 
 # 2. Extract Tennis (Nested inside tournament groupings)
 for tour_code, (sport, tour_slug) in TENNIS_TOURS.items():
@@ -75,6 +81,7 @@ for tour_code, (sport, tour_slug) in TENNIS_TOURS.items():
         response = requests.get(url, headers=HEADERS, timeout=15)
         response.raise_for_status()
         data = response.json()
+        raw_archive_batch[tour_code] = data
     except Exception as e:
         print(f"Warning: Failed to fetch {tour_code}: {e}")
         continue
@@ -104,17 +111,33 @@ for tour_code, (sport, tour_slug) in TENNIS_TOURS.items():
                     "odds_provider": None,
                     "spread_details": None,
                     "over_under": None,
+                    "home_moneyline": None,
+                    "away_moneyline": None,
+                    "home_spread_odds": None,
+                    "away_spread_odds": None,
                 })
 
 df = pd.DataFrame(rows)
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+
+# Archive compressed raw JSON payloads for replayability
+archive_dir = ROOT_DIR / "data" / "raw_archive" / pulled_at.strftime("%Y-%m-%d")
+archive_dir.mkdir(parents=True, exist_ok=True)
+archive_path = archive_dir / f"scoreboard_odds_{pulled_at.strftime('%H%M%S')}.json.gz"
+with gzip.open(archive_path, "wt", encoding="utf-8") as f:
+    json.dump({"pulled_at_utc": pulled_at.isoformat(), "leagues": raw_archive_batch}, f)
+
 db_path = str(ROOT_DIR / "sports_warehouse" / "dev.duckdb")
 
 con = duckdb.connect(db_path)
 con.execute("CREATE SCHEMA IF NOT EXISTS raw;")
 con.execute("CREATE TABLE IF NOT EXISTS raw.sports_scoreboard AS SELECT * FROM df WHERE 1=0;")
-con.execute("INSERT INTO raw.sports_scoreboard SELECT * FROM df;")
+
+for col in ["home_moneyline", "away_moneyline", "home_spread_odds", "away_spread_odds"]:
+    con.execute(f"ALTER TABLE raw.sports_scoreboard ADD COLUMN IF NOT EXISTS {col} DOUBLE;")
+
+con.execute("INSERT INTO raw.sports_scoreboard BY NAME SELECT * FROM df;")
 con.close()
 
-print(f"Loaded {len(df)} total rows across {df['league'].nunique()} leagues into raw.sports_scoreboard")
+print(f"Loaded {len(df)} total rows across {df['league'].nunique()} leagues (archived -> {archive_path.name})")

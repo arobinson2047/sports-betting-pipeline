@@ -4,7 +4,6 @@ __pycache__/
 *.py[cod]
 
 # Local DuckDB database & WAL files
-*.duckdb
 *.duckdb.wal
 
 # Logs & OS files
@@ -15,3 +14,7 @@ __pycache__/
 sports_warehouse/target/
 sports_warehouse/dbt_packages/
 sports_warehouse/logs/
+
+# Local secrets & raw compressed archives
+.env
+data/

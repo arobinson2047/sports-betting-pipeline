@@ -1,0 +1,47 @@
+name: Scheduled Sports Betting & Elo Pipeline
+
+on:
+  schedule:
+    - cron: "0 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  run-pipeline:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Configure dbt profile for CI
+        run: |
+          mkdir -p ~/.dbt
+          cp sports_warehouse/profiles.yml ~/.dbt/profiles.yml
+
+      - name: Execute ETL, Elo Engine, dbt Build & Discord Alerts
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          python scripts/run_pipeline.py
+
+      - name: Commit updated DuckDB warehouse
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git add sports_warehouse/dev.duckdb
+          git diff --staged --quiet || git commit -m "chore: update DuckDB warehouse [skip ci]"
+          git push

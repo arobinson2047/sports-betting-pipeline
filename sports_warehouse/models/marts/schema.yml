@@ -1,19 +1,23 @@
 version: 2
 
 models:
-  - name: stg_sports_games
-    description: "Deduplicated multi-sport games with parsed point spreads and totals."
+  - name: fct_line_movement
+    description: "Pre-game opening-to-closing line movement and de-vigged closing probabilities."
     columns:
       - name: game_id
         data_tests:
           - unique
           - not_null
-      - name: league
+
+  - name: fct_betting_results
+    description: "Final ATS, Over/Under, sharp movement, and Elo model CLV grading."
+    columns:
+      - name: game_id
         data_tests:
+          - unique
           - not_null
-      - name: home_abbr
+      - name: closing_ats_result
         data_tests:
-          - not_null
-      - name: away_abbr
-        data_tests:
-          - not_null
+          - accepted_values:
+              arguments:
+                values: ['HOME_COVER', 'AWAY_COVER', 'PUSH', 'PENDING']

@@ -1,0 +1,11 @@
+provider_name,sportsbook_key,market_tier,vig_weight
+Pinnacle,pinnacle,sharp_benchmark,1.00
+Circa Sports,circa,sharp_benchmark,1.00
+Bookmaker,bookmaker,sharp_benchmark,0.95
+consensus,market_consensus,sharp_benchmark,0.90
+ESPN BET,espnbet,retail_soft,0.50
+DraftKings,draftkings,retail_soft,0.50
+FanDuel,fanduel,retail_soft,0.50
+BetMGM,betmgm,retail_soft,0.50
+Caesars,caesars,retail_soft,0.50
+Bet365,bet365,retail_soft,0.50

@@ -1,0 +1,21 @@
+services:
+  dashboard:
+    build: .
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./sports_warehouse:/app/sports_warehouse
+      - ./data:/app/data
+    env_file:
+      - path: .env
+        required: false
+
+  pipeline:
+    build: .
+    command: python scripts/run_pipeline.py
+    volumes:
+      - ./sports_warehouse:/app/sports_warehouse
+      - ./data:/app/data
+    env_file:
+      - path: .env
+        required: false

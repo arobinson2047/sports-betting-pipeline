@@ -8,6 +8,10 @@ latest_scores AS (
     SELECT * FROM {{ ref('stg_sports_games') }}
 ),
 
+nba_edges AS (
+    SELECT * FROM {{ ref('fct_nba_live_edges') }}
+),
+
 joined_games AS (
     SELECT
         l.league,
@@ -15,40 +19,36 @@ joined_games AS (
         l.game_timestamp_utc,
         s.game_status,
         l.matchup,
-        s.home_abbr,
-        s.away_abbr,
         s.home_score,
         s.away_score,
         (s.home_score - s.away_score) AS actual_home_margin,
         (s.home_score + s.away_score) AS actual_total_points,
-        l.snapshot_count,
+        l.pregame_snapshot_count,
         l.opening_spread_text,
-        l.current_spread_text AS closing_spread_text,
-        l.spread_movement,
+        l.closing_spread_text,
+        l.home_opening_spread,
+        l.home_closing_spread,
+        l.home_spread_movement,
         l.line_movement_flag,
-        -- Normalize opening spread to home team perspective (negative = home favored)
-        CASE
-            WHEN l.opening_spread_text = 'EVEN' THEN 0.0
-            WHEN SPLIT_PART(l.opening_spread_text, ' ', 1) = s.home_abbr 
-                THEN TRY_CAST(SPLIT_PART(l.opening_spread_text, ' ', 2) AS DOUBLE)
-            WHEN SPLIT_PART(l.opening_spread_text, ' ', 1) = s.away_abbr 
-                THEN ABS(TRY_CAST(SPLIT_PART(l.opening_spread_text, ' ', 2) AS DOUBLE))
-            ELSE NULL
-        END AS home_opening_spread,
-        -- Normalize closing spread to home team perspective (negative = home favored)
-        CASE
-            WHEN l.current_spread_text = 'EVEN' THEN 0.0
-            WHEN SPLIT_PART(l.current_spread_text, ' ', 1) = s.home_abbr 
-                THEN TRY_CAST(SPLIT_PART(l.current_spread_text, ' ', 2) AS DOUBLE)
-            WHEN SPLIT_PART(l.current_spread_text, ' ', 1) = s.away_abbr 
-                THEN ABS(TRY_CAST(SPLIT_PART(l.current_spread_text, ' ', 2) AS DOUBLE))
-            ELSE NULL
-        END AS home_closing_spread,
         l.opening_total,
-        l.current_total AS closing_total
+        l.closing_total,
+        l.home_closing_novig_prob,
+        l.away_closing_novig_prob,
+        -- Model fields (NBA)
+        e.model_signal,
+        e.model_home_margin,
+        e.vegas_home_spread AS signal_home_spread,
+        e.home_edge_pts,
+        CASE
+            WHEN e.home_elo IS NOT NULL AND e.away_elo IS NOT NULL THEN
+                ROUND(1.0 / (1.0 + POWER(10.0, -((e.home_elo + 100.0) - e.away_elo) / 400.0)), 4)
+            ELSE NULL
+        END AS model_home_win_prob
     FROM line_data l
     INNER JOIN latest_scores s
         ON l.game_id = s.game_id
+    LEFT JOIN nba_edges e
+        ON l.game_id = e.game_id
 )
 
 SELECT
@@ -62,10 +62,10 @@ SELECT
     actual_total_points,
     opening_spread_text,
     closing_spread_text,
-    spread_movement,
+    home_spread_movement,
     line_movement_flag,
 
-    -- 1. Grade Closing Spread (Home ATS Result)
+    -- 1. Closing ATS Grade
     CASE
         WHEN game_status != 'Final' OR home_closing_spread IS NULL THEN 'PENDING'
         WHEN (actual_home_margin + home_closing_spread) > 0 THEN 'HOME_COVER'
@@ -73,15 +73,7 @@ SELECT
         ELSE 'PUSH'
     END AS closing_ats_result,
 
-    -- 2. Grade Opening Spread (Home ATS Result)
-    CASE
-        WHEN game_status != 'Final' OR home_opening_spread IS NULL THEN 'PENDING'
-        WHEN (actual_home_margin + home_opening_spread) > 0 THEN 'HOME_COVER'
-        WHEN (actual_home_margin + home_opening_spread) < 0 THEN 'AWAY_COVER'
-        ELSE 'PUSH'
-    END AS opening_ats_result,
-
-    -- 3. Grade Closing Over/Under Total
+    -- 2. Closing Total Grade
     closing_total,
     CASE
         WHEN game_status != 'Final' OR closing_total IS NULL THEN 'PENDING'
@@ -90,12 +82,32 @@ SELECT
         ELSE 'PUSH'
     END AS closing_total_result,
 
-    -- 4. Did the side that sharp money moved toward cover?
+    -- 3. Sharp Money Movement Grade
     CASE
-        WHEN game_status != 'Final' OR spread_movement = 0 OR home_closing_spread IS NULL THEN 'N/A'
-        WHEN spread_movement < 0 AND (actual_home_margin + home_closing_spread) > 0 THEN 'SHARP_SIDE_WON'
-        WHEN spread_movement > 0 AND (actual_home_margin + home_closing_spread) < 0 THEN 'SHARP_SIDE_WON'
+        WHEN game_status != 'Final' OR home_spread_movement = 0 OR home_closing_spread IS NULL THEN 'N/A'
+        WHEN home_spread_movement < 0 AND (actual_home_margin + home_closing_spread) > 0 THEN 'SHARP_SIDE_WON'
+        WHEN home_spread_movement > 0 AND (actual_home_margin + home_closing_spread) < 0 THEN 'SHARP_SIDE_WON'
         WHEN (actual_home_margin + home_closing_spread) = 0 THEN 'PUSH'
         ELSE 'SHARP_SIDE_LOST'
-    END AS line_move_grade
+    END AS line_move_grade,
+
+    -- 4. Model CLV Metrics (NBA)
+    model_signal,
+    model_home_margin,
+    signal_home_spread,
+    home_closing_spread,
+    CASE
+        WHEN model_signal LIKE 'VALUE_HOME%' THEN ROUND(signal_home_spread - home_closing_spread, 2)
+        WHEN model_signal LIKE 'VALUE_AWAY%' THEN ROUND(home_closing_spread - signal_home_spread, 2)
+        ELSE NULL
+    END AS model_spread_clv_pts,
+    model_home_win_prob,
+    home_closing_novig_prob,
+    CASE
+        WHEN model_signal LIKE 'VALUE_HOME%' AND home_closing_novig_prob IS NOT NULL
+            THEN ROUND((home_closing_novig_prob - (1.0 - model_home_win_prob)) * 100, 2)
+        WHEN model_signal LIKE 'VALUE_AWAY%' AND away_closing_novig_prob IS NOT NULL
+            THEN ROUND((away_closing_novig_prob - model_home_win_prob) * 100, 2)
+        ELSE NULL
+    END AS model_prob_clv_pct
 FROM joined_games

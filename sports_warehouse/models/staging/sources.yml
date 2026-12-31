@@ -13,3 +13,5 @@ sources:
       - name: nba_injuries
         description: "Live NBA player injury reports pulled from ESPN."
       - name: nba_player_logs
+      - name: multibook_odds
+        description: "Multi-sportsbook odds snapshots per event from ESPN core odds API."

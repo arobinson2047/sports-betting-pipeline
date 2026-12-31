@@ -11,17 +11,48 @@ elo AS (
     FROM {{ source('raw_sports', 'nba_current_elo') }}
 ),
 
-team_injuries AS (
+player_value AS (
     SELECT
         team_abbr,
-        COUNT(*) FILTER (WHERE status = 'Out') AS out_count,
+        player_name,
+        COUNT(*) AS games_played,
+        AVG(minutes) AS avg_min,
+        AVG(pra) AS avg_pra,
+        -- Estimate net points above a replacement-level rotation player (~12 PRA, 18 MPG),
+        -- discounted by 50% for bench minute redistribution and converted to Elo (* 28.0)
+        GREATEST(
+            0.0,
+            ROUND((((AVG(pra) - 12.0) * 0.25) + ((AVG(minutes) - 18.0) * 0.08)) * 0.50 * 28.0, 1)
+        ) AS player_elo_value
+    FROM {{ ref('stg_nba_player_logs') }}
+    GROUP BY 1, 2
+    HAVING COUNT(*) >= 5 AND AVG(minutes) >= 18.0
+),
+
+team_injuries AS (
+    SELECT
+        i.team_abbr,
+        COUNT(*) FILTER (WHERE i.status = 'Out') AS out_count,
+        -- Cap total team injury Elo penalty at -120.0 (~4.3 pts)
+        -LEAST(
+            120.0,
+            COALESCE(SUM(pv.player_elo_value) FILTER (WHERE i.status = 'Out'), 0.0)
+        ) AS injury_elo_adj,
         STRING_AGG(
-            player_name || ' (' || status || ')',
-            ', ' ORDER BY status DESC, player_name
+            i.player_name || ' (' || i.status ||
+            CASE
+                WHEN i.status = 'Out' AND pv.player_elo_value > 0
+                    THEN ', -' || ROUND(pv.player_elo_value / 28.0, 1) || ' pts'
+                ELSE ''
+            END || ')',
+            ', ' ORDER BY COALESCE(pv.player_elo_value, 0) DESC, i.player_name
         ) AS injury_list
-    FROM {{ source('raw_sports', 'nba_injuries') }}
-    WHERE team_abbr IS NOT NULL
-    GROUP BY team_abbr
+    FROM {{ source('raw_sports', 'nba_injuries') }} i
+    LEFT JOIN player_value pv
+        ON i.team_abbr = pv.team_abbr
+       AND i.player_name = pv.player_name
+    WHERE i.team_abbr IS NOT NULL
+    GROUP BY i.team_abbr
 ),
 
 joined AS (
@@ -37,8 +68,10 @@ joined AS (
         DATEDIFF('day', CAST(h.last_game_date AS DATE), CAST(g.game_timestamp_utc AS DATE)) - 1 AS home_days_rest,
         DATEDIFF('day', CAST(a.last_game_date AS DATE), CAST(g.game_timestamp_utc AS DATE)) - 1 AS away_days_rest,
         COALESCE(hi.out_count, 0) AS home_out_count,
+        COALESCE(hi.injury_elo_adj, 0.0) AS home_injury_elo_adj,
         COALESCE(hi.injury_list, 'None') AS home_injuries,
         COALESCE(ai.out_count, 0) AS away_out_count,
+        COALESCE(ai.injury_elo_adj, 0.0) AS away_injury_elo_adj,
         COALESCE(ai.injury_list, 'None') AS away_injuries,
         g.spread_details AS vegas_spread_text,
         CASE
@@ -79,15 +112,18 @@ SELECT
     away_elo,
     home_days_rest,
     away_days_rest,
-    ROUND(((home_elo + home_rest_adj + 100.0) - (away_elo + away_rest_adj)) / 28.0, 1) AS model_home_margin,
+    home_injury_elo_adj,
+    away_injury_elo_adj,
+    ROUND(((home_elo + home_rest_adj + 100.0) - (away_elo + away_rest_adj)) / 28.0, 1) AS raw_model_home_margin,
+    ROUND(((home_elo + home_rest_adj + home_injury_elo_adj + 100.0) - (away_elo + away_rest_adj + away_injury_elo_adj)) / 28.0, 1) AS model_home_margin,
     vegas_spread_text,
     vegas_home_spread,
-    ROUND((((home_elo + home_rest_adj + 100.0) - (away_elo + away_rest_adj)) / 28.0) + vegas_home_spread, 1) AS home_edge_pts,
+    ROUND((((home_elo + home_rest_adj + home_injury_elo_adj + 100.0) - (away_elo + away_rest_adj + away_injury_elo_adj)) / 28.0) + vegas_home_spread, 1) AS home_edge_pts,
     CASE
         WHEN vegas_home_spread IS NULL THEN 'NO_LINE'
-        WHEN (((home_elo + home_rest_adj + 100.0) - (away_elo + away_rest_adj)) / 28.0) + vegas_home_spread >= 2.5 
+        WHEN (((home_elo + home_rest_adj + home_injury_elo_adj + 100.0) - (away_elo + away_rest_adj + away_injury_elo_adj)) / 28.0) + vegas_home_spread >= 2.5
             THEN 'VALUE_HOME (' || home_abbr || ')'
-        WHEN (((home_elo + home_rest_adj + 100.0) - (away_elo + away_rest_adj)) / 28.0) + vegas_home_spread <= -2.5 
+        WHEN (((home_elo + home_rest_adj + home_injury_elo_adj + 100.0) - (away_elo + away_rest_adj + away_injury_elo_adj)) / 28.0) + vegas_home_spread <= -2.5
             THEN 'VALUE_AWAY (' || away_abbr || ')'
         ELSE 'NO_EDGE'
     END AS model_signal,
