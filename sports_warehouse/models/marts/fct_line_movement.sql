@@ -108,5 +108,6 @@ SELECT
         ELSE 'NO_MOVE'
     END AS line_movement_flag,
     first_pulled_utc,
-    closing_pulled_utc
+    closing_pulled_utc,
 FROM devigged
+QUALIFY ROW_NUMBER() OVER (PARTITION BY game_id ORDER BY closing_pulled_utc DESC, pregame_snapshot_count DESC) = 1
