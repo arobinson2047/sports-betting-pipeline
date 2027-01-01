@@ -199,10 +199,9 @@ with h1:
 with h2:
     if not live_edges_df.empty and "home_edge_pts" in live_edges_df.columns:
         top_nba = live_edges_df.iloc[0]
-        title_txt = (
-            f"{top_nba.get('away_team', 'AWAY')} @ {top_nba.get('home_team', 'HOME')} — "
-            f"{top_nba.get('model_signal', 'MODEL_EDGE')}"
-        )
+        matchup_label = top_nba.get("matchup") or f"{top_nba.get('away_team', 'AWAY')} @ {top_nba.get('home_team', 'HOME')}"
+        title_txt = f"{matchup_label} — {top_nba.get('model_signal', 'MODEL_EDGE')}"
+
         sub_txt = f"Vegas Line: {top_nba.get('vegas_spread_text', '')} | Injury-Adjusted Elo"
         stat_txt = f"{abs(float(top_nba['home_edge_pts'])):.1f} pt Model Edge"
     else:
@@ -287,7 +286,7 @@ with tab1:
             "No active +EV rows available right now—check back after the next 2-hour GitHub Actions pipeline sync."
         )
     else:
-        min_ev = st.slider("Minimum +EV % Threshold", 0.0, 10.0, 0.5, 0.5)
+        min_ev = st.slider("Minimum +EV % Threshold", -10.0, 10.0, -5.0, 0.5)
         shown_ev = ev_df[ev_df["ev_pct"] >= min_ev] if "ev_pct" in ev_df.columns else ev_df
         styled_ev = shown_ev.style
         if "ev_pct" in shown_ev.columns:
